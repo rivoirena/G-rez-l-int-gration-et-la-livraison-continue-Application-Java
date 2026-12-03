@@ -1,0 +1,12 @@
+.git
+.gradle
+build
+bin
+out
+.idea
+*.iml
+k8s
+*.md
+Dockerfile
+docker-compose.yml
+.dockerignore
