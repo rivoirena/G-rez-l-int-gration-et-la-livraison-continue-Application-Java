@@ -162,20 +162,40 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Vérifier que l'image démarre
+      - name: Vérifier que l'image démarre (docker compose)
+        env:
+          DB_NAME: testdb
+          DB_USER: test
+          DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD || 'unused' }}
         run: |
-          docker run -d --name app-test -p 8081:${{ steps.detect.outputs.port }} local-test:ci
+          if [ "${{ steps.detect.outputs.type }}" = "spring" ]; then
+            PORT=8080
+          else
+            PORT=80
+          fi
+
+          docker compose up -d --build --wait --wait-timeout 180
+          docker compose ps
+
           for i in $(seq 1 20); do
-            if [ "$(docker inspect -f '{{.State.Running}}' app-test)" != "true" ]; then
-              echo "Le conteneur s'est arrêté"; docker logs app-test; exit 1
-            fi
-            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8081${{ steps.detect.outputs.health_path }}" || true)
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${PORT}/" || true)
             echo "Tentative $i : HTTP $code"
             if [ "$code" != "000" ]; then exit 0; fi
             sleep 3
           done
-          docker logs app-test
+
+          docker compose logs
           exit 1
+
+      - name: Logs et nettoyage
+        if: always()
+        env:
+          DB_NAME: testdb
+          DB_USER: test
+          DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD || 'unused' }}
+        run: |
+          docker compose logs || true
+          docker compose down -v
 
       - name: Build & Push
         if: github.event_name == 'push'
