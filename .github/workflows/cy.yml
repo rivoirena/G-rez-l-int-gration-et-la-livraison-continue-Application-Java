@@ -153,15 +153,6 @@ jobs:
             type=ref,event=pr
             type=sha,format=short
 
-      - name: Build (chargé en local pour validation)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          tags: local-test:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
       - name: Vérifier que l'image démarre (docker compose)
         env:
           DB_NAME: testdb
@@ -206,3 +197,4 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+          cache-to: type=gha,mode=max
