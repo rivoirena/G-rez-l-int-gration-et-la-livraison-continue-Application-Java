@@ -13,8 +13,28 @@ permissions:
 
 jobs:
   test:
-    name: Tests
+    name: Test
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:13
+        env:
+          POSTGRES_DB: testdb
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD || 'unused' }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d testdb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/testdb
+      SPRING_DATASOURCE_USERNAME: test
+      SPRING_DATASOURCE_PASSWORD: ${{ secrets.POSTGRES_PASSWORD || 'unused' }}
 
     steps:
       - name: Checkout
@@ -173,29 +193,40 @@ jobs:
             type=raw,value=${{ needs.release.outputs.version }},enable=${{ needs.release.outputs.published == 'true' }}
             type=raw,value=latest,enable=${{ needs.release.outputs.published == 'true' }}
 
-      - name: Build (chargé en local pour validation)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          tags: local-test:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Vérifier que l'image démarre
+      - name: Vérifier que l'image démarre (docker compose)
+        env:
+          DB_NAME: testdb
+          DB_USER: test
+          DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD || 'unused' }}
         run: |
-          docker run -d --name app-test -p 8081:${{ steps.detect.outputs.port }} local-test:ci
+          if [ "${{ steps.detect.outputs.type }}" = "spring" ]; then
+            PORT=8080
+          else
+            PORT=80
+          fi
+
+          docker compose up -d --build --wait --wait-timeout 180
+          docker compose ps
+
           for i in $(seq 1 20); do
-            if [ "$(docker inspect -f '{{.State.Running}}' app-test)" != "true" ]; then
-              echo "Le conteneur s'est arrêté"; docker logs app-test; exit 1
-            fi
-            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8081${{ steps.detect.outputs.health_path }}" || true)
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${PORT}/" || true)
             echo "Tentative $i : HTTP $code"
             if [ "$code" != "000" ]; then exit 0; fi
             sleep 3
           done
-          docker logs app-test
+
+          docker compose logs
           exit 1
+
+      - name: Logs et nettoyage
+        if: always()
+        env:
+          DB_NAME: testdb
+          DB_USER: test
+          DB_PASSWORD: ${{ secrets.POSTGRES_PASSWORD || 'unused' }}
+        run: |
+          docker compose logs || true
+          docker compose down -v
 
       - name: Build & Push
         if: github.event_name == 'push'
@@ -206,3 +237,4 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+          cache-to: type=gha,mode=max
